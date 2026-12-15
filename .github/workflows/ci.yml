@@ -33,6 +33,13 @@ jobs:
           --health-timeout 5s
           --health-retries 12
 
+    # throwaway passwords for the service container
+    env:
+      OWNER_PASSWORD: owner
+      AGENT_RO_PASSWORD: agent_ro
+      DATABASE_URL: postgresql://owner:owner@localhost:5432/olist
+      DATABASE_URL_READONLY: postgresql://agent_ro:agent_ro@localhost:5432/olist
+
     steps:
       # actions are pinned to commit SHAs, see docs/decisions.md
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,6 +53,15 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked
+
+      # the CSVs aren't in the repo, so the tables stay empty
+      - name: Create roles and schema
+        run: |
+          psql postgresql://postgres:postgres@localhost:5432/olist -f db/roles.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/schema.sql -f db/indexes.sql -f db/comments.sql
+
+      - name: Check the read-only role
+        run: db/verify_roles.sh
 
       - name: Lint and test
         run: make test
