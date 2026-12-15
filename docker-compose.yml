@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: olist
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?copy .env.example to .env first}
+      AGENT_RO_PASSWORD: ${AGENT_RO_PASSWORD:?copy .env.example to .env first}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # only runs when the volume is empty
+      - ./db/roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
+    healthcheck:
+      # over TCP: the temporary server that runs the init scripts only listens on the socket
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "olist"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  pgdata:
