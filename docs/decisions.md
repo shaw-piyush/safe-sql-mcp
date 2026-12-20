@@ -33,3 +33,27 @@ Two categories, covering 13 products, have no row in `product_category_name_tran
 ## D8. Rebuild everything on each load, in one transaction
 
 `db/load.py` drops and recreates all tables, so the result depends only on the SQL files and the CSVs, not on what was there before. Truncating and reloading was the alternative, but it would miss changes to the schema, indexes or comments. If any step fails, the transaction rolls back and the previous data stays. Default privileges give `agent_ro` its `SELECT` on the new tables, so a reload needs no superuser.
+
+## D9. The SQL check is an allowlist of syntax tree nodes
+
+`server/safety.py` parses the query and rejects any node type, function, cast type or table it doesn't know. A blocklist was the alternative, but it has to predict every bad input: sqlglot reads `LISTEN x` as a column with an alias, for example, so a list of forbidden statements would miss it. The cost is that some harmless queries are rejected until someone adds the function. A test runs all of the roughly 2,700 function names in `pg_proc` through the check and compares what gets through with a fixed list of 86.
+
+## D10. Resolve CTE names by scope
+
+A table name is allowed if it's a public table or a CTE that is visible at that exact point in the query. Accepting any name defined somewhere in the query is simpler, but `WITH pg_user AS (SELECT * FROM pg_user) SELECT * FROM pg_user` then reads the real catalog view, because a CTE can't see itself unless it's recursive. The grants don't help here, since every role can read the catalogs.
+
+## D11. Run the original query text, not SQL generated from the tree
+
+Running sqlglot's own output would guarantee that what was checked is what runs, but any flaw in that output would change results without an error. So the original text runs, and the check is strict wherever the two parsers could disagree: no dollar quotes, escape strings, parameters or control characters. The grants stay as the backstop for writes.
+
+## D12. Use a server-side cursor for the row limit
+
+`run_query` fetches 201 rows through a cursor and returns 200, so it knows whether there were more. Wrapping the query in `SELECT * FROM (...) LIMIT 201` was the alternative, but a trailing semicolon or comment in the query breaks it, and it means editing SQL that was already checked. Postgres also only accepts a single plain `SELECT` in a cursor, which blocks stacked statements, data-modifying CTEs and `SELECT INTO` a second time.
+
+## D13. Open a new connection for every tool call
+
+A pool would save a few milliseconds per call, but a reused connection can carry session settings from one query to the next. With a new connection that can't happen, and closing it without a commit always rolls back. At this scale the extra time doesn't matter.
+
+## D14. A static bearer token for HTTP mode
+
+HTTP mode checks one token from `MCP_BEARER_TOKEN` through the SDK's own auth middleware, and the server doesn't start without it. OAuth is what the MCP spec describes for public servers, but it needs an authorization server, which is too much for a single-user demo. The token gives full access to all three tools, so this setup isn't meant for several users or the open internet.
